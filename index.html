@@ -1487,234 +1487,69 @@ void main() {
     </div>
 
     <script>
-        // ---------------------------------------------------------- bootstrap
-        // The UI browses through sw.js, a port of the proxy to a service
-        // worker, so the page installs it before anything loads. Nothing here
-        // may read the address bar: open.svg writes this file into an
-        // about:blank window, where location says nothing about where the page
-        // came from while its base URL still does.
+        // The UI is static; all website traffic is handled by a separately hosted
+        // Node.js Peekaboom proxy. The only required frontend file is this HTML.
         (function () {
-            // libcurl.js dials its sockets through a Wisp relay. sw.js has the
-            // same default and remembers whatever it was last given, but the
-            // page hands its own copy over on every start, so Settings decides.
-            var WISP_DEFAULT = 'wss://anura.pro/';
-            var WKEY = '__px_wisp';
-            var WISP = WISP_DEFAULT;
-            try { WISP = localStorage.getItem(WKEY) || WISP_DEFAULT; } catch (e) { }
-            var BKEY = '__px_base';
-            var sw = navigator.serviceWorker;
+            const KEY = '__px_backend';
+            let here;
+            try { here = new URL(document.baseURI || location.href); }
+            catch (e) { here = new URL(location.href); }
 
-            // Where this file really came from: its base URL, which a blank
-            // window inherits from whatever wrote into it.
-            var HERE = (function () {
-                var tries = [document.baseURI, location.href];
-                for (var i = 0; i < tries.length; i++) {
-                    try {
-                        var u = new URL(tries[i]);
-                        if (/^https?:$/.test(u.protocol)) return u;
-                    } catch (e) { }
-                }
-                // Opened as a file, where there is no proxy to be had.
-                return null;
-            })();
-            // document.open() hands the new document the URL of whatever wrote
-            // into it, so a page written into a blank window looks like open.svg
-            // and only its navigation entry still says where it started.
-            var entry = performance.getEntriesByType
-                && performance.getEntriesByType('navigation')[0];
-            var written = !/^https?:$/.test(location.protocol)
-                || !!(entry && entry.name === 'about:blank');
-            var path = HERE ? HERE.pathname : '/';
-
-            // The directory this file was served from. A service worker may
-            // only claim the directory it came from, so a project page under
-            // /name/ proxies under /name/__px/ and the base has to be worked
-            // out at runtime.
-            var at = path.indexOf('/__px/');
-            var BASE, home;
-            if (at >= 0) {
-                // The host served this file in place of a proxied URL.
-                BASE = path.slice(0, at + 1);
-                home = false;
-            } else if (written || /(?:^|\/)(?:index|v2)\.html$/.test(path) || /\/$/.test(path)) {
-                BASE = path.replace(/[^/]*$/, '');
-                home = true;
-            } else {
-                // A path the worker is meant to answer but hid from the address
-                // bar: the base it last registered under is all that is left.
-                try { BASE = localStorage.getItem(BKEY) || '/'; } catch (e) { BASE = '/'; }
-                home = false;
-            }
-            var ORIGIN = HERE ? HERE.origin : location.origin;
-
-            var PX = window.__px = {
-                here: HERE,
-                origin: ORIGIN,
-                base: BASE,
-                prefix: BASE + '__px/',
-                // The proxy's address: this origin plus the deployment's
-                // directory, with no trailing slash, as the UI wants it.
-                proxy: ORIGIN + BASE.replace(/\/+$/, ''),
-                home: home,
-                // Written into a blank window: same origin and base, but no
-                // service worker container of its own -- see PX.ready.
-                written: written,
-                home: home,
-                // The Wisp relay, and the way Settings points it elsewhere.
-                wisp: WISP,
-                wispDefault: WISP_DEFAULT,
-                setWisp: setWisp,
-                ready: null
-            };
-            if (home) { try { localStorage.setItem(BKEY, BASE); } catch (e) { } }
-
-            // The card only ever says the proxy is coming up, or why it did not.
-            function card(kind, title, detail) {
-                document.getElementById('px-boot-kind').textContent = kind;
-                document.getElementById('px-boot-title').textContent = title;
-                document.getElementById('px-boot-detail').textContent = detail || '';
-                document.getElementById('px-boot').classList.add('open');
-            }
-
-            // Wait for a registration to have a worker that can answer frames.
-            function active(reg) {
-                return new Promise(function (done, fail) {
-                    var tick = function () {
-                        var w = reg.installing || reg.waiting || reg.active;
-                        if (reg.active) return done(reg);
-                        if (w) return w.addEventListener('statechange', tick, { once: true });
-                        fail(new Error('the worker went away while installing'));
-                    };
-                    tick();
-                });
-            }
-
-            // Hand the worker the relay and ask whether it came up.
-            function ask(worker, msg) {
-                return new Promise(function (done) {
-                    var t = setTimeout(function () { done(null); }, 8000);
-                    var on = function (e) {
-                        if (!e.data || e.data.__px !== 'config') return;
-                        clearTimeout(t);
-                        sw.removeEventListener('message', on);
-                        done(e.data);
-                    };
-                    sw.addEventListener('message', on);
-                    try { worker.postMessage(msg); } catch (e) { clearTimeout(t); done(null); }
-                });
-            }
-
-            // Install the worker from a hidden frame at a real URL, for a
-            // document that was written into a blank window and so has no
-            // usable container of its own. open.svg wrote this page, so it is
-            // there, and a host that serves .html as text/plain still runs it.
-            function install(wisp) {
-                return new Promise(function (resolve) {
-                    var frame = document.createElement('iframe');
-                    frame.setAttribute('aria-hidden', 'true');
-                    frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:0;visibility:hidden';
-                    var done = false;
-                    function finish(r) {
-                        if (done) return;
-                        done = true;
-                        clearTimeout(timer);
-                        window.removeEventListener('message', on);
-                        if (frame.parentNode) frame.parentNode.removeChild(frame);
-                        resolve(r);
-                    }
-                    function on(e) {
-                        if (e.source !== frame.contentWindow) return;
-                        if (!e.data || e.data.__px !== 'registered') return;
-                        finish(e.data.ok ? { ok: true } : { ok: false, error: e.data.error || '' });
-                    }
-                    var timer = setTimeout(function () {
-                        finish({ ok: false, error: 'No answer from ' + BASE + 'open.svg, which installs ' + BASE + 'sw.js.' });
-                    }, 12000);
-                    window.addEventListener('message', on);
-                    frame.src = BASE + 'open.svg?px=register'
-                        + (wisp ? '&wisp=' + encodeURIComponent(wisp) : '');
-                    (document.body || document.documentElement).appendChild(frame);
-                });
-            }
-
-            // Hand the worker a relay once it is already running, for Settings.
-            // A written document may not touch its own container, so the message
-            // goes the way the registration went, through a frame of open.svg.
-            function setWisp(wisp) {
-                WISP = wisp;
-                PX.wisp = wisp;
+            function normalizeBackend(value) {
+                const raw = String(value || '').trim();
+                if (!raw) return '';
                 try {
-                    if (wisp === WISP_DEFAULT) localStorage.removeItem(WKEY);
-                    else localStorage.setItem(WKEY, wisp);
-                } catch (e) { }
-                if (!sw || !HERE) {
-                    return Promise.resolve({ ok: false, error: 'There is no proxy here to tell.' });
-                }
-                if (written) return install(wisp);
-                return sw.getRegistration(BASE).then(function (reg) {
-                    var worker = sw.controller || (reg && reg.active);
-                    if (!worker) throw new Error('the worker is not running');
-                    return ask(worker, { __px: 'config', wisp: wisp });
-                }).then(function (reply) {
-                    // No reply means the page is not controlled, which says
-                    // nothing about the worker; a reply that says so does.
-                    if (reply && !reply.ok) {
-                        return { ok: false, error: 'The worker is running but could not load libcurl.js.' };
-                    }
-                    return { ok: true };
-                }).catch(function (err) {
-                    return { ok: false, error: 'Could not reach ' + BASE + 'sw.js: ' + ((err && err.message) || err) };
-                });
+                    const u = new URL(raw);
+                    if (!/^https?:$/.test(u.protocol) || u.username || u.password ||
+                        u.pathname !== '/' || u.search || u.hash) return '';
+                    if (u.protocol === 'http:' &&
+                        !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return '';
+                    return u.origin;
+                } catch (e) { return ''; }
             }
 
-            PX.ready = (function () {
-                if (!sw) return Promise.resolve({ ok: false, error: 'This browser has no service workers.' });
-                if (!HERE) {
-                    return Promise.resolve({ ok: false, error: 'Opened as a file, where there is no origin for a worker to claim.' });
-                }
-                if (!self.isSecureContext) {
-                    return Promise.resolve({ ok: false, error: 'A service worker needs https, or localhost.' });
-                }
-                if (written) {
-                    // A written document may not touch its service worker
-                    // container at all -- every call throws InvalidStateError.
-                    // A frame of it at a real URL may, so open.svg installs the
-                    // worker, which then claims the proxied frames by scope.
-                    // Nothing else can install it: there is no copy of this
-                    // file under the host's 404 page to catch a proxied request
-                    // and retry, so the worker has to be there before any frame.
-                    // Settings writes its copy from a page the worker already
-                    // controls, and says so: a worker claims frames by scope,
-                    // whoever registered it.
-                    if (window.__px_installed) return Promise.resolve({ ok: true });
-                    return install(WISP);
-                }
-                return sw.register(BASE + 'sw.js', { scope: BASE }).then(active).then(function (reg) {
-                    return ask(sw.controller || reg.active, { __px: 'config', wisp: WISP });
-                }).then(function (reply) {
-                    // No reply means the page is not controlled, which the
-                    // frames do not need; a reply that says so does not.
-                    if (reply && !reply.ok) {
-                        return { ok: false, error: 'The worker is running but could not load libcurl.js.' };
-                    }
-                    return { ok: true };
-                }).catch(function (err) {
-                    return { ok: false, error: 'Could not start ' + BASE + 'sw.js: ' + ((err && err.message) || err) };
-                });
-            })();
-
-            // ------------------------------------------------ not the home page
-            // A static host serves this file for unknown paths, so a proxied URL
-            // lands here whenever no worker is controlling the page yet: install
-            // one, then reload so the worker answers the request instead. The UI
-            // sits this out -- see the end of the module below.
-            if (!home) {
-                card('Peekaboom', 'Starting the proxy…', location.href);
-                PX.ready.then(function (r) {
-                    if (r.ok) location.reload();
-                    else card('Error', 'Could not start the proxy', r.error + '\n' + location.href);
-                });
+            let saved = '';
+            try { saved = localStorage.getItem(KEY) || ''; } catch (e) {}
+            const fromQuery = here.searchParams.get('proxy');
+            if (fromQuery) {
+                saved = fromQuery;
+                try { localStorage.setItem(KEY, fromQuery); } catch (e) {}
             }
+            const backend = normalizeBackend(saved);
+            const ready = backend
+                ? fetch(backend + '/healthz', { mode: 'cors', cache: 'no-store' })
+                    .then((response) => {
+                        if (!response.ok) throw new Error('Backend health check returned HTTP ' + response.status);
+                        return { ok: true };
+                    })
+                    .catch((error) => ({ ok: false, error: 'Could not reach ' + backend + ': ' + ((error && error.message) || error) }))
+                : Promise.resolve({ ok: false, error: 'No remote proxy backend has been configured.' });
+
+            window.__px = {
+                here,
+                origin: here.origin,
+                base: here.pathname.replace(/[^/]*$/, ''),
+                proxy: backend,
+                home: true,
+                written: false,
+                ready,
+                setBackend(value) {
+                    const raw = String(value || '').trim();
+                    if (!raw) {
+                        try { localStorage.removeItem(KEY); } catch (e) {}
+                        location.reload();
+                        return { ok: true };
+                    }
+                    const normalized = normalizeBackend(raw);
+                    if (!normalized) {
+                        return { ok: false, error: 'Enter the backend origin only, such as https://your-proxy.example. Use HTTPS except for localhost.' };
+                    }
+                    try { localStorage.setItem(KEY, normalized); }
+                    catch (e) { return { ok: false, error: 'Could not save the backend URL in local storage.' }; }
+                    location.reload();
+                    return { ok: true };
+                }
+            };
         })();
     </script>
 
@@ -2767,79 +2602,65 @@ void main() {
             // The one thing the UI cannot work around: a file has no origin, so
             // no service worker can be installed and no site will load.
             if (!PROXY_ORIGIN) {
-                note('This page was opened as a file, so the proxy can’t run and no site will load. ' +
-                    'Put the folder on a web server, or open the page from the address it is hosted at.', 'set-warn');
+                note('No remote proxy backend is configured. Open Settings → Remote proxy backend and enter the HTTPS URL of your deployed Node.js service.', 'set-warn');
             } else if (engineFailed && engineError) {
                 note(engineError, 'set-error');
             }
         }
 
-        // The relay libcurl.js dials for every socket. One that has gone away is
-        // the usual reason nothing loads at all, so it can be pointed elsewhere
-        // here. The draft is kept across redraws, which settings does on its own.
-        let wispDraft = null;
-        let wispNote = '';
+        // The remote Node backend is configured per browser profile.
+        let backendDraft = null;
+        let backendNote = '';
 
-        function buildWispSection(inner) {
-            if (!PROXY_ORIGIN) return;
-            inner.appendChild(settingsSection('Wisp relay'));
+        function buildBackendSection(inner) {
+            inner.appendChild(settingsSection('Remote proxy backend'));
 
             const row = document.createElement('div');
             row.className = 'set-field';
 
             const input = document.createElement('input');
-            input.type = 'text';
+            input.type = 'url';
             input.className = 'set-input';
             input.spellcheck = false;
             input.setAttribute('autocapitalize', 'off');
-            input.placeholder = PX.wispDefault;
-            input.value = wispDraft === null ? (PX.wisp || '') : wispDraft;
-            input.addEventListener('input', () => { wispDraft = input.value; });
+            input.placeholder = 'https://your-proxy.example';
+            input.value = backendDraft === null ? (PX.proxy || '') : backendDraft;
+            input.addEventListener('input', () => { backendDraft = input.value; });
 
             const save = document.createElement('button');
             save.type = 'button';
             save.className = 'set-btn';
             save.textContent = 'Save';
-
-            const apply = async (value) => {
-                value = (value || '').trim() || PX.wispDefault;
-                let fine = false;
-                try { fine = /^wss?:$/.test(new URL(value).protocol); } catch (e) { }
-                if (!fine) {
-                    wispDraft = value;
-                    wispNote = 'A relay address looks like wss://host/, and ' + value + ' is not one.';
+            const apply = (value) => {
+                const result = PX.setBackend(value);
+                if (!result.ok) {
+                    backendDraft = value;
+                    backendNote = result.error;
                     renderAllSettings();
                     return;
                 }
-                save.disabled = true;
-                wispDraft = value;
-                wispNote = 'Saving…';
-                const r = await PX.setWisp(value);
-                wispDraft = null;
-                wispNote = r.ok
-                    ? 'Saved. Sites go out through ' + value + ' from now on; a tab already open keeps the sockets it has until it is reloaded.'
-                    : 'Saved for next time, but the proxy did not take it: ' + (r.error || '');
+                backendNote = 'Saved. Reloading with the new backend…';
                 renderAllSettings();
             };
             save.addEventListener('click', () => apply(input.value));
-            input.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') { e.preventDefault(); apply(input.value); }
+            input.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter') { event.preventDefault(); apply(input.value); }
             });
 
-            const reset = document.createElement('button');
-            reset.type = 'button';
-            reset.className = 'set-btn';
-            reset.textContent = 'Default';
-            reset.disabled = (wispDraft === null ? PX.wisp : wispDraft) === PX.wispDefault;
-            reset.addEventListener('click', () => apply(PX.wispDefault));
+            const clear = document.createElement('button');
+            clear.type = 'button';
+            clear.className = 'set-btn';
+            clear.textContent = 'Clear';
+            clear.disabled = !PX.proxy && !input.value;
+            clear.addEventListener('click', () => apply(''));
 
-            row.append(input, save, reset);
+            row.append(input, save, clear);
             inner.appendChild(row);
 
             const note = document.createElement('div');
             note.className = 'set-note';
-            note.textContent = wispNote
-                || 'Every connection the proxy makes is tunnelled through this relay. The default is ' + PX.wispDefault + '.';
+            note.textContent = backendNote ||
+                'Enter the HTTPS origin of your separately hosted Node.js proxy. The frontend remains a single HTML file; the backend handles page rewriting, requests, cookies, and WebSockets.';
             inner.appendChild(note);
         }
 
@@ -3053,7 +2874,7 @@ void main() {
             inner.appendChild(title);
 
             buildProxySection(inner);
-            buildWispSection(inner);
+            buildBackendSection(inner);
             buildBlankSection(inner);
             buildFaviconSection(inner);
             buildBackgroundSection(inner);
