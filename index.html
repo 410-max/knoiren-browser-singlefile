@@ -1,10 +1,6 @@
 <!DOCTYPE html>
-<!-- Knoiren Browser, single-file static build: the UI from index.js and the
-     Peekaboom proxy it browses through, in one page. The proxy is sw.js, this
-     file's own service worker, installed on load; there is no other proxy to
-     point it at, and Settings only reports it. Deploy as v2.html next to sw.js;
-     index.html and open.svg are the launchers that write this file into a blank
-     window, so nothing here may depend on the address bar. -->
+<!-- Knoiren Browser: one-file static frontend. Website traffic is handled by
+     the separately hosted Node.js Peekaboom backend configured in Settings. -->
 <html lang="en"> 
 
 <head>
@@ -1740,8 +1736,7 @@ void main() {
         let engineFailed = false;
         let engineError = '';
 
-        // The worker reports itself; tabs load either way. Runs at startup and
-        // again whenever settings is shown while it isn't known to have come up.
+        // The remote backend is probed at startup and again when settings opens.
         async function initProxy() {
             if (!PROXY_ORIGIN) { renderAllSettings(); return; }
             const r = await PX.ready;
@@ -2731,11 +2726,6 @@ void main() {
             }
 
             try {
-                // A written document may not touch its own service worker
-                // container, so the copy is told the worker is already there;
-                // it claims the copy's proxied frames by scope all the same.
-                w.__px_installed = !!(window.__px_installed
-                    || (navigator.serviceWorker && navigator.serviceWorker.controller));
                 // about:blank inherits this page's address and origin, so the
                 // copy's relative URLs and the proxy under them still resolve
                 // from a window with no address of its own.
