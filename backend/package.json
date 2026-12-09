@@ -8,6 +8,7 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "start": "node index.js -proxy"
+    "start": "node index.js -proxy",
+    "check": "node --check index.js"
   }
 }
