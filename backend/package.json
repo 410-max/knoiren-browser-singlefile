@@ -1,0 +1,13 @@
+{
+  "name": "knoiren-peekaboom-backend",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "description": "Node.js Peekaboom proxy backend for the Knoiren single-file frontend",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "start": "node index.js -proxy"
+  }
+}
