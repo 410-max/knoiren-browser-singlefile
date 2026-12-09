@@ -46,7 +46,7 @@ The backend exposes `/healthz` for health checks and `/__px/` for proxied websit
 
 You can also preconfigure the backend by opening the page with a `?proxy=https://your-proxy.example` query parameter.
 
-For local development, run the backend with `npm start` from `backend/`, then set the frontend backend URL to `http://localhost:8787`.
+For local development, serve the frontend over HTTP (for example, VS Code Live Server), set `UI_ORIGIN` to that exact frontend origin, and run `npm start` from `backend/`. For example, if Live Server opens `http://127.0.0.1:5500`, set `UI_ORIGIN=http://127.0.0.1:5500`. Then set the frontend backend URL to `http://localhost:8787`. Run `npm run check` in `backend/` to check the Node.js source syntax.
 
 ## Security and operating notes
 
